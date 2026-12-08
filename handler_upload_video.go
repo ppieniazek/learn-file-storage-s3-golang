@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -98,21 +99,40 @@ func (cfg *apiConfig) handlerUploadVideo(w http.ResponseWriter, r *http.Request)
 		aspectRatioPrefix = "other/"
 	}
 
-	assetPath := aspectRatioPrefix + getAssetPath(mediaType)
+	processedTempFilePath, err := processVideoForFastStart(tempFile.Name())
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Couldn't process video", err)
+		return
+	}
+	defer os.Remove(processedTempFilePath)
+
+	processedTempFile, err := os.Open(processedTempFilePath)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Couldn't open processed video", err)
+		return
+	}
+	defer processedTempFile.Close()
+
+	key := aspectRatioPrefix + getAssetPath(mediaType)
 
 	if _, err = cfg.s3Client.PutObject(r.Context(), &s3.PutObjectInput{
 		Bucket:      aws.String(cfg.s3Bucket),
-		Key:         aws.String(assetPath),
-		Body:        tempFile,
+		Key:         aws.String(key),
+		Body:        processedTempFile,
 		ContentType: aws.String(mediaType),
 	}); err != nil {
 		respondWithError(w, http.StatusInternalServerError, "Couldn't put object in the bucket", err)
 		return
 	}
 
-	video.VideoURL = new(cfg.getObjectURL(assetPath))
+	video.VideoURL = new(fmt.Sprintf("%s,%s", cfg.s3Bucket, key))
 	if err := cfg.db.UpdateVideo(video); err != nil {
 		respondWithError(w, http.StatusInternalServerError, "Couldn't update video", err)
+		return
+	}
+	video, err = cfg.dbVideoToSignedVideo(video)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Couldn't presign the video", err)
 		return
 	}
 	respondWithJSON(w, http.StatusOK, video)
