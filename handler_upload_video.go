@@ -125,14 +125,9 @@ func (cfg *apiConfig) handlerUploadVideo(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	video.VideoURL = new(fmt.Sprintf("%s,%s", cfg.s3Bucket, key))
+	video.VideoURL = new(fmt.Sprintf("https://%s/%s", cfg.s3CfDistribution, key))
 	if err := cfg.db.UpdateVideo(video); err != nil {
 		respondWithError(w, http.StatusInternalServerError, "Couldn't update video", err)
-		return
-	}
-	video, err = cfg.dbVideoToSignedVideo(video)
-	if err != nil {
-		respondWithError(w, http.StatusInternalServerError, "Couldn't presign the video", err)
 		return
 	}
 	respondWithJSON(w, http.StatusOK, video)
